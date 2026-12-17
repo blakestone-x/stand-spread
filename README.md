@@ -1,0 +1,69 @@
+# Stand Spread
+
+Make a paper plan for a music stand before rehearsal. Write down the pages
+you'll visit, including repeats, and mark the rests where you can change
+the paper. Stand Spread tells you which pages to set out together.
+It does not alter the score or turn pages for you.
+
+## First run
+
+With Python 3.10 or newer, from the project folder:
+
+```sh
+python3 stand_spread.py examples/reprise.visits --slots 3
+```
+
+```text
+READY | 2 spreads, 1 swap, 4 paper sheets
+Paper to prepare: p1 x1, p2 x1, p3 x1, p4 x1
+Before starting:
+  Spread 1, left to right: p3
+  Read: p3
+After visit 1 (page 3), at your marked rest:
+  Spread 2, left to right: p1 | p4 | p2
+  Read: p1 -> p4 -> p2 -> p1 -> p2
+```
+
+The invented plan changes paper at the first allowed rest. Holding the first
+spread open for one more page also takes only one swap, but needs a second
+copy of page 1. Keeping pages 1, 4 and 2 visible together means the performer
+can glance back to pages 1 and 2 without changing sheets.
+
+## Make your own plan
+
+1. Number your existing single-sided pages. In a plain UTF-8 text file,
+   type the page numbers in performance order, with spaces between them.
+   If you revisit a page, list it again. Example: `3 | 1 | 4 2 | 1 2`.
+2. Add a `|` **between** visits only where you have enough time to replace an
+   entire prepared spread. The planner can skip an allowed rest, but cannot
+   add one. Split a visit into two visits to the same page if you want to
+   mark a rest in the middle of that page.
+3. Run the command with your file and the number of sheets the stand can
+   **show at once**. Prepare each spread separately using the copy counts.
+   Repeated visits within a spread use the same sheet. A page needed in
+   two separate preassembled spreads requires two sheets.
+
+The algorithm minimizes full spread swaps, then total paper sheets. If
+both are tied, it keeps the first spread open as long as possible and
+applies the same preference to later spreads. Pages go left to right in
+first-use order; there is no assumption that every visit proceeds rightward.
+
+Limits: 1-4 visible sheet positions and at most 200 visits. Use page numbers
+from 1 to 99,999 with no leading zeroes. The tool does not require PDFs or
+notation files, and does not read, infer, scan or print scores. Confirm
+legibility and swap time with the actual stand before playing. The model
+doesn't move one sheet independently while keeping others in place.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Plan fits the supplied stand and allowed rests. |
+| 1 | No plan fits; lists every unsplittable section that needs more space. |
+| 2 | Invalid, unreadable, or out-of-scope input; no feasibility decision. |
+
+## Tests
+
+```sh
+python3 -m unittest -v
+```
+
+All examples are fictional. MIT licensed.
