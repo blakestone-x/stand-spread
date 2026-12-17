@@ -29,6 +29,29 @@ spread open for one more page also takes only one swap, but needs a second
 copy of page 1. Keeping pages 1, 4 and 2 visible together means the performer
 can glance back to pages 1 and 2 without changing sheets.
 
+## Put the rehearsal cue on the plan
+
+For a part with repeats, a visit number is easier to find if it names
+the exact bar or rehearsal mark. Add an optional cue after a rest marker:
+`|` still means you can swap there, and `|[Rehearsal B, long rest]` gives
+that same rest a name.
+
+```sh
+python3 stand_spread.py examples/reprise-cues.visits --slots 3
+```
+
+The layout and sheet counts stay the same as the first example. The swap
+instruction now reads:
+
+```text
+After visit 1 (page 3), at this cue: Rehearsal B, long rest
+```
+
+Copy the cue onto the outgoing paper spread before rehearsal. Only the
+rests chosen for a swap appear in the plan; labels don't affect the
+optimization. Use up to 72 printable ASCII characters per cue, without
+square brackets or `|`.
+
 ## Make your own plan
 
 1. Number your existing single-sided pages. In a plain UTF-8 text file,

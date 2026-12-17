@@ -69,11 +69,35 @@ class StandSpreadCLI(unittest.TestCase):
         self.assertIn("Visits 7-8 can't be split; need 2 visible pages (p6, p7).", out)
         self.assertIn("At least 3 positions", out)
 
+    def test_named_demo_uses_only_selected_rest_with_same_layout(self):
+        original = self.cli(0)
+        annotated = self.cli(0, ROOT / "examples" / "reprise-cues.visits")
+        self.assertNotIn("Bar 24", annotated)
+        self.assertNotIn("After the echo", annotated)
+        self.assertEqual(annotated.replace("at this cue: Rehearsal B, long rest",
+                                           "at your marked rest:"), original)
+
+    def test_named_cue_follows_visit_not_page_number(self):
+        path = self.write("1 | [First time] 1 |[Second time] 2")
+        out = self.cli(0, path, slots=1)
+        self.assertIn("After visit 2 (page 1), at this cue: Second time", out)
+        self.assertNotIn("First time", out)
+
+    def test_malformed_cues_cannot_authorize_another_swap(self):
+        for text in ("[Before first page] 1", "1 |[] 2", "1 |[  ] 2",
+                     "1 |[Bar 19 2", "1 |[outer [inner]] 2",
+                     "1 |[two|cues] 2", "1 |[tab\tcue] 2",
+                     "1 |[caf\u00e9] 2", "1 |[unfinished]", "1 |[" + "x" * 73 + "] 2"):
+            with self.subTest(text=text):
+                self.cli(2, self.write(text))
+
     def test_help_ready_and_blocked_pipe_through_ascii_stdout(self):
         cases = [
             (["--help"], 0, b"page positions (1-4)"),
             ([DEMO, "--slots", "3"], 0, b"Read: p1 -> p4 -> p2 -> p1 -> p2"),
             ([DEMO, "--slots", "1"], 1, b"Visits 3-4 can't be split"),
+            ([ROOT / "examples" / "reprise-cues.visits", "--slots", "3"], 0,
+             b"at this cue: Rehearsal B, long rest"),
         ]
         for args, code, expected in cases:
             with self.subTest(args=args):

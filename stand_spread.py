@@ -18,10 +18,21 @@ class Spread:
 
 
 def read_visits(path):
-    """Return consecutive visit blocks separated by allowed swap moments."""
-    blocks = []
+    """Return consecutive visit blocks and optional cues keyed by visit boundary."""
+    blocks, cues = [], {}
     count = 0
     for index, block in enumerate(path.read_text(encoding="utf-8").split("|"), 1):
+        block = block.lstrip()
+        if block.startswith("["):
+            if index == 1:
+                raise ValueError("a swap cue must follow a | between visits")
+            raw, close, block = block[1:].partition("]")
+            if not close:
+                raise ValueError(f"section {index}: missing ] after swap cue")
+            cue = raw.strip(" ")
+            if not re.fullmatch(r"[ -~]{1,72}", cue) or "[" in cue:
+                raise ValueError(f"section {index}: swap cue needs 1 to 72 printable ASCII characters")
+            cues[count] = cue
         words = block.split()
         if not words:
             raise ValueError(f"section {index}: a swap must be between page visits")
@@ -31,7 +42,7 @@ def read_visits(path):
         if count > MAX_VISITS:
             raise ValueError(f"maximum {MAX_VISITS} page visits")
         blocks.append(tuple(map(int, words)))
-    return blocks
+    return blocks, cues
 
 
 def blocked_sections(blocks, slots):
@@ -80,7 +91,7 @@ def plan(blocks, slots):
     return result
 
 
-def print_plan(blocks, spreads):
+def print_plan(blocks, spreads, cues):
     counts = Counter(page for spread in spreads for page in spread.pages)
     swaps = len(spreads) - 1
     print(f"READY | {len(spreads)} spread{'s' if len(spreads) != 1 else ''}, "
@@ -91,7 +102,12 @@ def print_plan(blocks, spreads):
         if index == 1:
             print("Before starting:")
         else:
-            print(f"After visit {spread.start} (page {visits[spread.start - 1]}), at your marked rest:")
+            context = f"After visit {spread.start} (page {visits[spread.start - 1]})"
+            cue = cues.get(spread.start)
+            if cue:
+                print(f"{context}, at this cue: {cue}")
+            else:
+                print(f"{context}, at your marked rest:")
         layout = " | ".join(f"p{page}" for page in spread.pages)
         reach = " -> ".join(f"p{page}" for page in visits[spread.start:spread.end])
         print(f"  Spread {index}, left to right: {layout}")
@@ -100,13 +116,13 @@ def print_plan(blocks, spreads):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("visits", type=Path, help="file with page numbers and | at usable rests")
+    parser.add_argument("visits", type=Path, help="file with page numbers and | at usable rests (optional: |[cue])")
     parser.add_argument("--slots", type=int, required=True, help="simultaneously visible page positions (1-4)")
     args = parser.parse_args()
     try:
         if not 1 <= args.slots <= 4:
             raise ValueError("--slots must be 1 to 4")
-        blocks = read_visits(args.visits)
+        blocks, cues = read_visits(args.visits)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"stand-spread: {exc}\n")
     blocked = blocked_sections(blocks, args.slots)
@@ -118,7 +134,7 @@ def main():
                   f"need {len(section.pages)} visible pages ({pages}).")
         print(f"At least {max(len(s.pages) for s in blocked)} positions are needed without another rest.")
         return 1
-    print_plan(blocks, plan(blocks, args.slots))
+    print_plan(blocks, plan(blocks, args.slots), cues)
     return 0
 
 
