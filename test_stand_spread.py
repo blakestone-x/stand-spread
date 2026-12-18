@@ -81,6 +81,23 @@ class StandSpreadCLI(unittest.TestCase):
             expected = [(a, b, sorted(set(visits[a:b]))) for a, b in intervals]
             self.assertEqual([(s.start, s.end, sorted(s.pages)) for s in actual], expected)
 
+    def test_paper_limit_can_require_an_extra_swap(self):
+        path = self.write("1 | 2 | 4 | 3 | 2 | 1")
+        original = self.cli(0, path, 3)
+        self.assertIn("2 spreads, 1 swap, 6 paper sheets", original)
+        self.assertEqual(self.cli(0, path, 3, "--max-sheets", "6"), original)
+        self.assertEqual(self.cli(0, path, 3, "--max-sheets", "600"), original)
+        within = self.cli(0, path, 3, "--max-sheets", "5", "--baseline-swaps", "3")
+        self.assertIn("3 spreads, 2 swaps, 5 paper sheets", within)
+        self.assertIn("Paper to prepare: p1 x2, p2 x1, p3 x1, p4 x1", within)
+        self.assertIn("exceeds the 5-sheet limit", within)
+        for limit in ("4", "0"):
+            blocked = self.cli(1, path, 3, "--max-sheets", limit)
+            self.assertIn(f"no plan fits the {limit}-sheet limit", blocked)
+            self.assertNotIn("Paper to prepare", blocked)
+        self.cli(2, path, 3, "--max-sheets", "-1")
+        self.cli(2, path, 3, "--max-sheets", "4", "--max-sheets", "6")
+
     def test_fewer_swaps_precede_sheet_count(self):
         self.assertIn("1 spread, 0 swaps, 4 paper sheets", self.cli(0, slots=4))
 
@@ -171,6 +188,14 @@ class IndependentOracle(unittest.TestCase):
                 widths = [len(set(chunk)) for chunk in chunks]
                 if all(width <= slots for width in widths):
                     candidates.append((len(widths), sum(widths), tuple(-c for c in cuts[1:])))
+            for budget in range(len(visits) + 1):
+                fitting = [item for item in candidates if item[1] <= budget]
+                constrained = plan(blocks, slots, budget)
+                if not fitting:
+                    self.assertIsNone(constrained)
+                else:
+                    self.assertEqual((len(constrained), sum(len(s.pages) for s in constrained),
+                                      tuple(-s.end for s in constrained)), min(fitting))
             result = plan(blocks, slots)
             if not candidates:
                 self.assertIsNone(result)

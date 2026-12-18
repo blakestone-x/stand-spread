@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import accumulate
 from pathlib import Path
 import re
@@ -58,36 +59,53 @@ def blocked_sections(blocks, slots):
     return blocked
 
 
-def plan(blocks, slots):
-    """Minimize spread count, then paper count; tie: longest first spread."""
-    boundaries = [0]
-    for block in blocks:
-        boundaries.append(boundaries[-1] + len(block))
+def plan(blocks, slots, max_sheets=None):
+    """Minimize spreads, then sheets within budget; tie: longest first spread."""
+    boundaries = [0, *accumulate(map(len, blocks))]
     size = len(blocks)
-    costs = {size: (0, 0)}
-    next_spread = {}
-    for start in range(size - 1, -1, -1):
-        available = {}
-        best = None
+
+    @lru_cache(maxsize=None)
+    def edges(start):
+        available, choices = {}, []
         for end in range(start + 1, size + 1):
             available.update(dict.fromkeys(blocks[end - 1]))
             if len(available) > slots:
                 break
-            if end not in costs:
+            choices.append((end, tuple(available)))
+        return choices
+
+    @lru_cache(maxsize=None)
+    def best(start, remaining):
+        if start == size:
+            return (0, 0), None
+        choice = None
+        for end, pages in edges(start):
+            used = len(pages)
+            if remaining is not None and used > remaining:
                 continue
-            count, sheets = costs[end]
-            scored = (1 + count, len(available) + sheets, -end)
-            if best is None or scored < best:
-                best = scored
-                next_spread[start] = (end, tuple(available))
-        if best is not None:
-            costs[start] = best[:2]
-    if 0 not in costs:
+            rest = best(end, None if remaining is None else remaining - used)
+            if rest is None:
+                continue
+            (spreads, sheets), _ = rest
+            score = (1 + spreads, used + sheets)
+            rank = (*score, -end)
+            if choice is None or rank < choice[0]:
+                choice = rank, (end, pages)
+        if choice is None:
+            return None
+        rank, spread = choice
+        return rank[:2], spread
+
+    # Even using one spread per visit cannot consume more paper than visits.
+    remaining = None if max_sheets is None or max_sheets >= boundaries[-1] else max_sheets
+    if best(0, remaining) is None:
         return None
     result, start = [], 0
-    while start != size:
-        end, pages = next_spread[start]
+    while start < size:
+        _, (end, pages) = best(start, remaining)
         result.append(Spread(boundaries[start], boundaries[end], pages))
+        if remaining is not None:
+            remaining -= len(pages)
         start = end
     return result
 
@@ -106,7 +124,7 @@ def baseline_spreads(blocks, swaps):
             for a, b in zip(boundaries, boundaries[1:])]
 
 
-def print_baseline(baseline, slots):
+def print_baseline(baseline, slots, max_sheets=None):
     blocked = [spread for spread in baseline if len(spread.pages) > slots]
     chosen = ", ".join(str(spread.end) for spread in baseline[:-1]) or "none"
     print(f"Supplied baseline | swaps after visits: {chosen}.")
@@ -120,6 +138,8 @@ def print_baseline(baseline, slots):
         sheets = sum(len(spread.pages) for spread in baseline)
         print(f"  Fits: {swaps} swap{'s' if swaps != 1 else ''}, "
               f"{sheets} paper sheet{'s' if sheets != 1 else ''}.")
+        if max_sheets is not None and sheets > max_sheets:
+            print(f"  The supplied baseline fits the stand, but exceeds the {max_sheets}-sheet limit.")
 
 
 def print_plan(blocks, spreads, cues):
@@ -151,10 +171,17 @@ def main():
     parser.add_argument("--slots", type=int, required=True, help="simultaneously visible page positions (1-4)")
     parser.add_argument("--baseline-swaps", nargs="*", type=int, action="append", metavar="VISIT",
                         help="compare a supplied swap list with the recommended plan")
+    parser.add_argument("--max-sheets", type=int, action="append", metavar="COUNT",
+                        help="total paper allowed across all prepared spreads")
     args = parser.parse_args()
     try:
         if not 1 <= args.slots <= 4:
             raise ValueError("--slots must be 1 to 4")
+        max_sheets = None
+        if args.max_sheets is not None:
+            if len(args.max_sheets) != 1 or args.max_sheets[0] < 0:
+                raise ValueError("--max-sheets requires one nonnegative count")
+            max_sheets = args.max_sheets[0]
         blocks, cues = read_visits(args.visits)
         baseline = None
         if args.baseline_swaps is not None:
@@ -172,12 +199,16 @@ def main():
                   f"need {len(section.pages)} visible pages ({pages}).")
         print(f"At least {max(len(s.pages) for s in blocked)} positions are needed without another rest.")
         if baseline is not None:
-            print_baseline(baseline, args.slots)
+            print_baseline(baseline, args.slots, max_sheets)
         return 1
-    print_plan(blocks, plan(blocks, args.slots), cues)
+    spreads = plan(blocks, args.slots, max_sheets)
+    if spreads is None:
+        print(f"BLOCKED | no plan fits the {max_sheets}-sheet limit at the marked rests")
+    else:
+        print_plan(blocks, spreads, cues)
     if baseline is not None:
-        print_baseline(baseline, args.slots)
-    return 0
+        print_baseline(baseline, args.slots, max_sheets)
+    return 1 if spreads is None else 0
 
 
 if __name__ == "__main__":

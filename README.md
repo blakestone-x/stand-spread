@@ -71,6 +71,19 @@ If a supplied baseline doesn't fit, the report identifies its oversized
 spreads. The exit code still describes the recommended plan; an infeasible
 baseline does not make an otherwise valid recommendation infeasible.
 
+## Plan within the paper you have
+
+Use `--max-sheets COUNT` for the most paper you can prepare in total. Each
+separately prepared spread takes one sheet per distinct page it contains;
+a page on two spreads uses two sheets. There is no paper reuse across
+prepared spreads. The planner still minimizes swaps, then paper, among
+plans within the limit. A valid but infeasible limit exits 1 without a plan.
+
+For a three-position stand and visits `1 | 2 | 4 | 3 | 2 | 1`, the normal
+one-swap plan uses six sheets. With `--max-sheets 5`, the plan uses two
+swaps and five sheets instead. A supplied baseline that fits the stand
+but exceeds the paper limit is identified separately.
+
 ## Make your own plan
 
 1. Number your existing single-sided pages. In a plain UTF-8 text file,
