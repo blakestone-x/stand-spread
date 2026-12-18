@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from dataclasses import dataclass
+from itertools import accumulate
 from pathlib import Path
 import re
 
@@ -91,6 +92,36 @@ def plan(blocks, slots):
     return result
 
 
+def baseline_spreads(blocks, swaps):
+    """Use exactly the supplied rest boundaries; never optimize the baseline."""
+    if len(swaps) != len(set(swaps)):
+        raise ValueError("duplicate visit number in --baseline-swaps")
+    ends = list(accumulate(map(len, blocks)))
+    invalid = sorted(set(swaps).difference(ends[:-1]))
+    if invalid:
+        raise ValueError(f"--baseline-swaps must use marked rests; invalid visits: {invalid}")
+    visits = [page for block in blocks for page in block]
+    boundaries = [0, *sorted(swaps), ends[-1]]
+    return [Spread(a, b, tuple(dict.fromkeys(visits[a:b])))
+            for a, b in zip(boundaries, boundaries[1:])]
+
+
+def print_baseline(baseline, slots):
+    blocked = [spread for spread in baseline if len(spread.pages) > slots]
+    chosen = ", ".join(str(spread.end) for spread in baseline[:-1]) or "none"
+    print(f"Supplied baseline | swaps after visits: {chosen}.")
+    if blocked:
+        print(f"  Does not fit the stand's {slots} visible positions:")
+        for spread in blocked:
+            print(f"  Visits {spread.start + 1}-{spread.end} "
+                  f"need {len(spread.pages)} visible pages.")
+    else:
+        swaps = len(baseline) - 1
+        sheets = sum(len(spread.pages) for spread in baseline)
+        print(f"  Fits: {swaps} swap{'s' if swaps != 1 else ''}, "
+              f"{sheets} paper sheet{'s' if sheets != 1 else ''}.")
+
+
 def print_plan(blocks, spreads, cues):
     counts = Counter(page for spread in spreads for page in spread.pages)
     swaps = len(spreads) - 1
@@ -118,11 +149,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("visits", type=Path, help="file with page numbers and | at usable rests (optional: |[cue])")
     parser.add_argument("--slots", type=int, required=True, help="simultaneously visible page positions (1-4)")
+    parser.add_argument("--baseline-swaps", nargs="*", type=int, action="append", metavar="VISIT",
+                        help="compare a supplied swap list with the recommended plan")
     args = parser.parse_args()
     try:
         if not 1 <= args.slots <= 4:
             raise ValueError("--slots must be 1 to 4")
         blocks, cues = read_visits(args.visits)
+        baseline = None
+        if args.baseline_swaps is not None:
+            if len(args.baseline_swaps) != 1:
+                raise ValueError("provide --baseline-swaps only once")
+            baseline = baseline_spreads(blocks, args.baseline_swaps[0])
     except (OSError, ValueError) as exc:
         parser.exit(2, f"stand-spread: {exc}\n")
     blocked = blocked_sections(blocks, args.slots)
@@ -133,8 +171,12 @@ def main():
             print(f"  Visits {section.start + 1}-{section.end} can't be split; "
                   f"need {len(section.pages)} visible pages ({pages}).")
         print(f"At least {max(len(s.pages) for s in blocked)} positions are needed without another rest.")
+        if baseline is not None:
+            print_baseline(baseline, args.slots)
         return 1
     print_plan(blocks, plan(blocks, args.slots), cues)
+    if baseline is not None:
+        print_baseline(baseline, args.slots)
     return 0
 
 

@@ -52,6 +52,25 @@ rests chosen for a swap appear in the plan; labels don't affect the
 optimization. Use up to 72 printable ASCII characters per cue, without
 square brackets or `|`.
 
+## Compare the plan you're already using
+
+Pass the visit numbers where your current setup swaps its entire spread:
+
+```sh
+python3 stand_spread.py examples/reprise.visits --slots 3 --baseline-swaps 2
+```
+
+The recommendation still uses one swap and four sheets. Your supplied plan
+also uses one swap, but at visit 2 it needs five sheets. The comparison
+counts the specified swaps exactly; it won't move them to make the baseline
+fit. Pass `--baseline-swaps` with no visit numbers for a no-swap baseline.
+Use the flag once, after the visit file, with distinct visit numbers at
+marked rests. These are visit numbers, not page numbers.
+
+If a supplied baseline doesn't fit, the report identifies its oversized
+spreads. The exit code still describes the recommended plan; an infeasible
+baseline does not make an otherwise valid recommendation infeasible.
+
 ## Make your own plan
 
 1. Number your existing single-sided pages. In a plain UTF-8 text file,

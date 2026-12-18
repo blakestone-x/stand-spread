@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from stand_spread import blocked_sections, plan
+from stand_spread import baseline_spreads, blocked_sections, plan
 
 
 ROOT = Path(__file__).resolve().parent
@@ -19,9 +19,9 @@ class StandSpreadCLI(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "sample.visits"
 
-    def cli(self, expected, path=DEMO, slots=3):
+    def cli(self, expected, path=DEMO, slots=3, *options):
         result = subprocess.run([sys.executable, "-X", "utf8", ROOT / "stand_spread.py",
-                                 path, "--slots", str(slots)], cwd=self.path.parent,
+                                 path, "--slots", str(slots), *options], cwd=self.path.parent,
                                 capture_output=True, text=True, encoding="utf-8", timeout=10)
         self.assertEqual(result.returncode, expected, result)
         if expected == 2:
@@ -47,6 +47,39 @@ class StandSpreadCLI(unittest.TestCase):
                               "  Spread 2, left to right: p1 | p4 | p2\n"
                               "  Read: p1 -> p4 -> p2 -> p1 -> p2\n")
         self.assertEqual(self.cli(0), out)
+
+    def test_supplied_baseline_keeps_its_actual_rest(self):
+        normal = self.cli(0)
+        compared = self.cli(0, DEMO, 3, "--baseline-swaps", "2")
+        self.assertEqual(compared, normal +
+                         "Supplied baseline | swaps after visits: 2.\n"
+                         "  Fits: 1 swap, 5 paper sheets.\n")
+
+    def test_baseline_can_fail_while_recommended_plan_fits(self):
+        compared = self.cli(0, DEMO, 3, "--baseline-swaps")
+        self.assertTrue(compared.startswith(self.cli(0)))
+        self.assertIn("swaps after visits: none", compared)
+        self.assertIn("Visits 1-6 need 4 visible pages", compared)
+        self.assertIn("  Fits: 0 swaps, 4 paper sheets.",
+                      self.cli(0, DEMO, 4, "--baseline-swaps"))
+        impossible = self.cli(1, DEMO, 1, "--baseline-swaps", "2")
+        self.assertIn("BLOCKED |", impossible)
+        self.assertIn("Supplied baseline | swaps after visits: 2.", impossible)
+        self.assertIn("Visits 3-6 need 3 visible pages", impossible)
+        for options in (("2", "2"), ("3",), ("6",), ("0",),
+                        ("1", "--baseline-swaps", "2")):
+            self.cli(2, DEMO, 3, "--baseline-swaps", *options)
+
+    def test_baseline_matches_manual_partition_for_every_subset(self):
+        visits = (3, 1, 4, 2, 1, 2)
+        blocks = [(3,), (1,), (4, 2), (1, 2)]
+        rests = (1, 2, 4)
+        for mask in range(8):
+            selected = [n for i, n in enumerate(rests) if mask & (1 << i)]
+            actual = baseline_spreads(blocks, list(reversed(selected)))
+            intervals = list(zip([0, *selected], [*selected, len(visits)]))
+            expected = [(a, b, sorted(set(visits[a:b]))) for a, b in intervals]
+            self.assertEqual([(s.start, s.end, sorted(s.pages)) for s in actual], expected)
 
     def test_fewer_swaps_precede_sheet_count(self):
         self.assertIn("1 spread, 0 swaps, 4 paper sheets", self.cli(0, slots=4))
