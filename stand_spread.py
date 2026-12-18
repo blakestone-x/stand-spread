@@ -59,6 +59,29 @@ def blocked_sections(blocks, slots):
     return blocked
 
 
+def single_copy_blocks(blocks):
+    """Merge across rests that would force a page into two prepared spreads."""
+    first, last = {}, {}
+    visits = (page for block in blocks for page in block)
+    for index, page in enumerate(visits, 1):
+        first.setdefault(page, index)
+        last[page] = index
+
+    # A swap after visit N is legal exactly when no page occurs on both sides.
+    locked = {}
+    combined, pending, end = [], [], 0
+    for block in blocks:
+        pending.extend(block)
+        end += len(block)
+        repeats = {page for page in first if first[page] <= end < last[page]}
+        if repeats:
+            locked[end] = repeats
+        else:
+            combined.append(tuple(pending))
+            pending = []
+    return combined, locked
+
+
 def plan(blocks, slots, max_sheets=None):
     """Minimize spreads, then sheets within budget; tie: longest first spread."""
     boundaries = [0, *accumulate(map(len, blocks))]
@@ -124,10 +147,12 @@ def baseline_spreads(blocks, swaps):
             for a, b in zip(boundaries, boundaries[1:])]
 
 
-def print_baseline(baseline, slots, max_sheets=None):
+def print_baseline(baseline, slots, max_sheets=None, one_copy=False):
     blocked = [spread for spread in baseline if len(spread.pages) > slots]
     chosen = ", ".join(str(spread.end) for spread in baseline[:-1]) or "none"
     print(f"Supplied baseline | swaps after visits: {chosen}.")
+    counts = Counter(page for spread in baseline for page in spread.pages) if one_copy else {}
+    extra = [f"p{page} x{n}" for page, n in sorted(counts.items()) if n > 1]
     if blocked:
         print(f"  Does not fit the stand's {slots} visible positions:")
         for spread in blocked:
@@ -136,10 +161,12 @@ def print_baseline(baseline, slots, max_sheets=None):
     else:
         swaps = len(baseline) - 1
         sheets = sum(len(spread.pages) for spread in baseline)
-        print(f"  Fits: {swaps} swap{'s' if swaps != 1 else ''}, "
+        print(f"  {'Fits the stand' if extra else 'Fits'}: {swaps} swap{'s' if swaps != 1 else ''}, "
               f"{sheets} paper sheet{'s' if sheets != 1 else ''}.")
         if max_sheets is not None and sheets > max_sheets:
             print(f"  The supplied baseline fits the stand, but exceeds the {max_sheets}-sheet limit.")
+    if extra:
+        print("  Needs extra copies: " + ", ".join(extra) + ".")
 
 
 def print_plan(blocks, spreads, cues):
@@ -173,6 +200,8 @@ def main():
                         help="compare a supplied swap list with the recommended plan")
     parser.add_argument("--max-sheets", type=int, action="append", metavar="COUNT",
                         help="total paper allowed across all prepared spreads")
+    parser.add_argument("--one-copy-per-page", action="store_true",
+                        help="use each page on at most one separately prepared spread")
     args = parser.parse_args()
     try:
         if not 1 <= args.slots <= 4:
@@ -190,24 +219,36 @@ def main():
             baseline = baseline_spreads(blocks, args.baseline_swaps[0])
     except (OSError, ValueError) as exc:
         parser.exit(2, f"stand-spread: {exc}\n")
-    blocked = blocked_sections(blocks, args.slots)
+    one_copy = args.one_copy_per_page
+    planning_blocks, locked = single_copy_blocks(blocks) if one_copy else (blocks, {})
+    blocked = blocked_sections(planning_blocks, args.slots)
     if blocked:
-        print(f"BLOCKED | the stand has {args.slots} page positions")
+        if one_copy:
+            print(f"BLOCKED | one copy per page on a {args.slots}-position stand")
+        else:
+            print(f"BLOCKED | the stand has {args.slots} page positions")
         for section in blocked:
             pages = ", ".join(f"p{p}" for p in section.pages)
             print(f"  Visits {section.start + 1}-{section.end} can't be split; "
                   f"need {len(section.pages)} visible pages ({pages}).")
-        print(f"At least {max(len(s.pages) for s in blocked)} positions are needed without another rest.")
+            repeats = sorted({p for end, crossing in locked.items()
+                              if section.start < end < section.end for p in crossing})
+            if repeats:
+                labels = ", ".join(f"p{p}" for p in repeats)
+                print(f"    Repeated pages crossing a marked rest in this section: {labels}.")
+        reason = "with one copy per page" if one_copy else "without another rest"
+        print(f"At least {max(len(s.pages) for s in blocked)} positions are needed {reason}.")
         if baseline is not None:
-            print_baseline(baseline, args.slots, max_sheets)
+            print_baseline(baseline, args.slots, max_sheets, one_copy)
         return 1
-    spreads = plan(blocks, args.slots, max_sheets)
+    spreads = plan(planning_blocks, args.slots, max_sheets)
     if spreads is None:
-        print(f"BLOCKED | no plan fits the {max_sheets}-sheet limit at the marked rests")
+        constraint = "with one copy per page" if one_copy else "at the marked rests"
+        print(f"BLOCKED | no plan fits the {max_sheets}-sheet limit {constraint}")
     else:
         print_plan(blocks, spreads, cues)
     if baseline is not None:
-        print_baseline(baseline, args.slots, max_sheets)
+        print_baseline(baseline, args.slots, max_sheets, one_copy)
     return 1 if spreads is None else 0
 
 

@@ -84,6 +84,29 @@ one-swap plan uses six sheets. With `--max-sheets 5`, the plan uses two
 swaps and five sheets instead. A supplied baseline that fits the stand
 but exceeds the paper limit is identified separately.
 
+## Use an existing single copy of each page
+
+If you have only one physical copy of each page, a total sheet limit is
+not enough: a plan could still request two copies of one page. Ask for
+`--one-copy-per-page` instead, or combine the two limits:
+
+```sh
+python3 stand_spread.py examples/one-copy.visits --slots 2 --one-copy-per-page
+```
+
+Without the flag, two positions suffice by putting repeated pages on
+multiple prepared spreads. With the flag, pages 1 and 2 both return after
+marked rests. Their overlapping repeat ranges mean visits 2-6 cannot be
+split into separate spreads. The report names both pages and shows that
+this section needs three visible positions. Change `--slots 2` to
+`--slots 3` for a plan that uses one copy of each page and keeps the named
+cues at the two usable swaps.
+
+This mode keeps every occurrence of a page on the same spread. It doesn't
+plan moving a physical sheet from one prepared spread to the next. Add
+`--baseline-swaps` to see which extra copies your supplied plan would need;
+that comparison still uses your original marked rests.
+
 ## Make your own plan
 
 1. Number your existing single-sided pages. In a plain UTF-8 text file,
@@ -112,7 +135,7 @@ doesn't move one sheet independently while keeping others in place.
 | Exit | Meaning |
 | --- | --- |
 | 0 | Plan fits the supplied stand and allowed rests. |
-| 1 | No plan fits; lists every unsplittable section that needs more space. |
+| 1 | No plan fits the supplied rests, stand positions, or paper constraints. |
 | 2 | Invalid, unreadable, or out-of-scope input; no feasibility decision. |
 
 ## Tests

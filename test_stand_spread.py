@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from stand_spread import baseline_spreads, blocked_sections, plan
+from stand_spread import baseline_spreads, blocked_sections, plan, single_copy_blocks
 
 
 ROOT = Path(__file__).resolve().parent
@@ -98,6 +98,39 @@ class StandSpreadCLI(unittest.TestCase):
         self.cli(2, path, 3, "--max-sheets", "-1")
         self.cli(2, path, 3, "--max-sheets", "4", "--max-sheets", "6")
 
+    def test_one_copy_rejects_a_repeat_that_passes_the_total_sheet_limit(self):
+        path = self.write("1 |[First rest] 2 |[Second rest] 1")
+        self.assertIn("Paper to prepare: p1 x2, p2 x1",
+                      self.cli(0, path, 1, "--max-sheets", "3"))
+        out = self.cli(1, path, 1, "--one-copy-per-page", "--max-sheets", "3")
+        self.assertIn("BLOCKED | one copy per page", out)
+        self.assertIn("Visits 1-3 can't be split; need 2 visible pages (p1, p2).", out)
+        self.assertIn("Repeated pages crossing a marked rest in this section: p1.", out)
+        self.assertNotIn("Paper to prepare", out)
+
+    def test_one_copy_keeps_legal_named_rest_and_explains_baseline_copies(self):
+        path = ROOT / "examples" / "reprise-cues.visits"
+        out = self.cli(0, path, 3, "--one-copy-per-page", "--baseline-swaps", "2")
+        self.assertIn("at this cue: Rehearsal B, long rest", out)
+        self.assertIn("p1 x1, p2 x1, p3 x1, p4 x1", out)
+        self.assertIn("Supplied baseline | swaps after visits: 2.", out)
+        self.assertIn("Needs extra copies: p1 x2.", out)
+        self.assertNotIn("  Fits:", out)
+        valid_baseline = self.cli(0, path, 3, "--one-copy-per-page", "--baseline-swaps", "1")
+        self.assertIn("  Fits: 1 swap, 4 paper sheets.", valid_baseline)
+        out = self.cli(1, path, 3, "--one-copy-per-page", "--max-sheets", "3")
+        self.assertIn("no plan fits the 3-sheet limit with one copy per page", out)
+
+    def test_one_copy_restrictions_merge_overlapping_repeat_ranges(self):
+        path = ROOT / "examples" / "one-copy.visits"
+        out = self.cli(1, path, 2, "--one-copy-per-page")
+        self.assertIn("Visits 2-6 can't be split; need 3 visible pages (p1, p2, p3).", out)
+        self.assertIn("Repeated pages crossing a marked rest in this section: p1, p2.", out)
+        out = self.cli(0, path, 3, "--one-copy-per-page")
+        self.assertIn("at this cue: Start", out)
+        self.assertIn("at this cue: End", out)
+        self.assertIn("Paper to prepare: p1 x1, p2 x1, p3 x1, p4 x1, p9 x1", out)
+
     def test_fewer_swaps_precede_sheet_count(self):
         self.assertIn("1 spread, 0 swaps, 4 paper sheets", self.cli(0, slots=4))
 
@@ -146,6 +179,8 @@ class StandSpreadCLI(unittest.TestCase):
             (["--help"], 0, b"page positions (1-4)"),
             ([DEMO, "--slots", "3"], 0, b"Read: p1 -> p4 -> p2 -> p1 -> p2"),
             ([DEMO, "--slots", "1"], 1, b"Visits 3-4 can't be split"),
+            ([ROOT / "examples" / "one-copy.visits", "--slots", "2", "--one-copy-per-page"], 1,
+             b"Repeated pages crossing a marked rest in this section: p1, p2."),
             ([ROOT / "examples" / "reprise-cues.visits", "--slots", "3"], 0,
              b"at this cue: Rehearsal B, long rest"),
         ]
@@ -206,3 +241,30 @@ class IndependentOracle(unittest.TestCase):
                               tuple(-s.end for s in result)), min(candidates))
             for spread in result:
                 self.assertEqual(spread.pages, tuple(dict.fromkeys(visits[spread.start:spread.end])))
+
+
+    def test_one_copy_matches_raw_partitions_of_220_routines(self):
+        rng = random.Random(738015)
+        for trial in range(220):
+            blocks = [tuple(rng.randint(1, 8) for _ in range(rng.randint(1, 3)))
+                      for _ in range(rng.randint(1, 8))]
+            visits = sum(blocks, ())
+            slots = rng.randint(1, 4)
+            permitted = [sum(map(len, blocks[:i])) for i in range(1, len(blocks))]
+            valid = []
+            for mask in range(1 << len(permitted)):
+                cuts = [0, *(cut for i, cut in enumerate(permitted) if mask & (1 << i)), len(visits)]
+                spread_pages = [set(visits[a:b]) for a, b in zip(cuts, cuts[1:])]
+                sheets = sum(map(len, spread_pages))
+                if sheets == len(set(visits)) and all(len(p) <= slots for p in spread_pages):
+                    valid.append((len(spread_pages), sheets, tuple(-c for c in cuts[1:])))
+            for budget in (None, 0, rng.randint(1, 8)):
+                with self.subTest(trial=trial, slots=slots, budget=budget):
+                    ranked = [score for score in valid if budget is None or score[1] <= budget]
+                    coalesced, _ = single_copy_blocks(blocks)
+                    result = plan(coalesced, slots, budget)
+                    if not ranked:
+                        self.assertIsNone(result)
+                    else:
+                        self.assertEqual((len(result), sum(len(s.pages) for s in result),
+                                          tuple(-s.end for s in result)), min(ranked))
